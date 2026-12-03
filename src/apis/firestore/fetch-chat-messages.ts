@@ -50,6 +50,8 @@ export async function fetchChatMessages(
       metaPathList: data.metaPathList || [],
       senderId: Number(data.senderId),
       createdAt: data.createdAt as Timestamp,
+      deletedAt: data.deletedAt,
+      deletedPhotoIndices: data.deletedPhotoIndices,
       updatedAt: data.updatedAt as Timestamp,
       user: users.find((user) => user.id === Number(data.senderId)) || null
     };

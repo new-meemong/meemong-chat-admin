@@ -121,13 +121,15 @@ export default function MessageList({
               {/* 메시지 말풍선 */}
               <div className={bubbleClass}>
                 {msg.messageType === "image" ? (
-                  <img
-                    src={msg.message}
-                    alt="첨부 이미지"
-                    className="max-w-xs rounded cursor-pointer"
-                    style={{ maxHeight: 300 }}
-                    onClick={() => setModalImage(msg.message)}
-                  />
+                  (channelType === "hair-consultation"
+                    ? msg.message.split(",").map(url => url.trim()).filter(url => /^https?:\/\//.test(url))
+                    : [msg.message]).map((url, index) => (
+                      <div key={index}>
+                        <img src={url} alt="첨부 이미지" className="max-w-xs rounded cursor-pointer"
+                          style={{ maxHeight: 300 }} onClick={() => setModalImage(url)} />
+                        {!msg.deletedAt && msg.deletedPhotoIndices?.includes(index) && <span>삭제됨</span>}
+                      </div>
+                    ))
                 ) : (
                   <div className="text-sm sm:text-base">{msg.message}</div>
                 )}
@@ -136,6 +138,7 @@ export default function MessageList({
                     isRightAlignedUser ? "text-gray-200" : "text-gray-500"
                   }`}
                 >
+                  {msg.deletedAt && <span>삭제됨</span>}
                   {isRead && <ReadStatusChip />}
                   <span>
                     {msg.createdAt?.toDate?.().toLocaleString?.() ?? ""}

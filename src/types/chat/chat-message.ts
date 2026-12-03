@@ -11,6 +11,8 @@ export interface ChatMessage {
   senderId: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  deletedAt?: Timestamp;
+  deletedPhotoIndices?: number[];
   user: User | null;
   metaPathList?: unknown[];
 }
