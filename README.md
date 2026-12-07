@@ -57,3 +57,7 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## 검수 알림에서 특정 메시지 열기
+
+채팅방 상세 주소에 `messageId` 쿼리로 Firestore 메시지 문서 ID를 넣는다. 예를 들어 모델매칭은 `/latest-model-matching-chat-list/{channelId}?messageId={messageId}`다. 구인구직, 리뷰특가, 헤어컨설팅의 기존 상세 주소에서도 동일하다. 사용자별 채팅 상세에서는 기존 `channelType` 쿼리를 유지한다. URL 생성 시 채널 경로와 메시지 ID를 각각 인코딩한다. 화면에서는 메시지의 시간을 눌러 해당 주소를 열거나 링크를 복사할 수 있다.

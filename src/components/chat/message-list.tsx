@@ -1,10 +1,10 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { User } from "@/types/user";
 import { User as UserIcon } from "lucide-react";
 import { useChatMessages } from "@/hooks/use-chat-messages";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChatChannelType } from "@/types/chat";
 import { useChatReadStatus } from "@/hooks/use-chat-read-status";
 import ReadStatusChip from "@/components/chat/read-status-chip";
@@ -37,6 +37,13 @@ export default function MessageList({
     error
   } = useChatMessages(channelId, users, channelType);
   const router = useRouter();
+  const params = useSearchParams();
+  const messageId = params.get("messageId");
+  const target = useRef<HTMLLIElement>(null);
+  const found = Boolean(messages?.some(message => message.id === messageId));
+  useEffect(() => {
+    if (found) target.current?.scrollIntoView({ block: "center" });
+  }, [channelId, found, messageId]);
   const { isMessageRead, readStatus } = useChatReadStatus(
     readStatusEnabled ? channelId : "",
     channelType,
@@ -55,7 +62,7 @@ export default function MessageList({
     return (
       <>
         {readStatusNotice}
-        <div>메시지가 없습니다.</div>
+        <div>{messageId ? "해당 메시지를 찾을 수 없습니다." : "메시지가 없습니다."}</div>
       </>
     );
 
@@ -72,6 +79,7 @@ export default function MessageList({
         <span className="text-base font-semibold">채팅방</span>
       </div>
       {readStatusNotice}
+      {messageId && !found && <p role="status">해당 메시지를 찾을 수 없습니다.</p>}
       <ul className="flex flex-col space-y-2 mt-4 ">
         {messages.map((msg) => {
           const isSystemSender = String(msg.senderId) === "0";
@@ -116,10 +124,13 @@ export default function MessageList({
             bubbleStyle
           ].join(" ");
 
+          const selected = msg.id === messageId;
+          const link = new URLSearchParams(params);
+          link.set("messageId", msg.id);
           return (
-            <li key={msg.id} className={`flex w-full ${alignClass} items-end`}>
+            <li ref={selected ? target : undefined} key={msg.id} className={`flex w-full ${alignClass} items-end`}>
               {/* 메시지 말풍선 */}
-              <div className={bubbleClass}>
+              <div className={bubbleClass + (selected ? " ring-2 ring-amber-500" : "")}>
                 {msg.messageType === "image" ? (
                   (channelType === "hair-consultation"
                     ? msg.message.split(",").map(url => url.trim()).filter(url => /^https?:\/\//.test(url))
@@ -140,9 +151,13 @@ export default function MessageList({
                 >
                   {msg.deletedAt && <span>삭제됨</span>}
                   {isRead && <ReadStatusChip />}
-                  <span>
-                    {msg.createdAt?.toDate?.().toLocaleString?.() ?? ""}
-                  </span>
+                  <a href={`?${link}`} className="underline" aria-label="메시지 바로가기" onClick={event => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    window.history.pushState(null, "", `?${link}`);
+                  }}>
+                    {msg.createdAt?.toDate?.().toLocaleString?.() || "바로가기"}
+                  </a>
                 </div>
               </div>
 
