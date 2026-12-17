@@ -1,8 +1,8 @@
 import { apiFetch } from "../fetch";
-import { User } from "@/types/user";
+import { normalizeUser, type UserResponseData } from "./user-response";
 
 interface GetUserResponse {
-  data?: User;
+  data?: UserResponseData;
 }
 
 export const getUser = async (userId: number) => {
@@ -15,5 +15,5 @@ export const getUser = async (userId: number) => {
     throw new Error(`사용자 응답 데이터가 없습니다. userId=${userId}`);
   }
 
-  return response.data;
+  return normalizeUser(response.data);
 };
