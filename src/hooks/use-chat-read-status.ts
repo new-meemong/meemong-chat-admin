@@ -26,6 +26,7 @@ export interface ChatReadStatusSummary {
 }
 
 interface UserReadStatus {
+  showReservationGuide?: boolean;
   lastReadAt: Timestamp | null;
   availability: ReadStatusAvailability;
   isStale: boolean;
@@ -86,6 +87,7 @@ function setUserReadStatus(
   const previous = current.readStatusByUserId[userId];
   if (
     previous?.availability === nextStatus.availability &&
+    previous.showReservationGuide === nextStatus.showReservationGuide &&
     previous.isStale === nextStatus.isStale &&
     toMillis(previous.lastReadAt) === toMillis(nextStatus.lastReadAt)
   ) {
@@ -257,6 +259,7 @@ export function useChatReadStatus(
 
           updateState((current) =>
             setUserReadStatus(current, userId, {
+              showReservationGuide: snapshot.data().showReservationGuide === true,
               lastReadAt: isUnreadable
                 ? null
                 : ((rawLastReadAt as Timestamp | null | undefined) ?? null),
@@ -360,5 +363,5 @@ export function useChatReadStatus(
     [readStatus.hasTimedOut, readStatus.isLoading, readWatermarkBySenderId]
   );
 
-  return { isMessageRead, readStatus };
+  return { isMessageRead, readStatus, readStatusByUserId };
 }
