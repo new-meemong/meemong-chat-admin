@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { cancellationLabel, type Cancellation } from "@/apis/firestore/cancellation-history";
+import { cancellationLabel, reservationNotices, reservationParticipants, type Cancellation } from "@/apis/firestore/cancellation-history";
 import type { User } from "@/types/user";
 import type { ChatNotice } from "@/apis/firestore/chat-notices";
 
@@ -13,12 +13,9 @@ export default function CancellationHistory({ notices, participantIds, users }: 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [reviewIncomplete, setReviewIncomplete] = useState(false);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [rows, setRows] = useState<Cancellation[] | null>(null);
-  const reservations = new Map<string, ChatNotice>();
-  for (const notice of notices.values()) {
-    if (notice.reservationKey) reservations.set(notice.reservationKey, notice);
-  }
+  const reservations = reservationNotices(notices);
   useEffect(() => {
     if (!rows) return;
     const clear = () => { setRows(null); setOpen(false); };
@@ -28,7 +25,7 @@ export default function CancellationHistory({ notices, participantIds, users }: 
   }, [rows]);
   if (!reservations.size) return null;
   const missing = rows ? [...reservations].filter(([key, notice]) =>
-    notice.canceled && !rows.some(row => row.key === key)) : [];
+    (notice.canceled || unavailable.includes(key)) && !rows.some(row => row.key === key)) : [];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,22 +33,26 @@ export default function CancellationHistory({ notices, participantIds, users }: 
     event.currentTarget.reset();
     setBusy(true);
     setError("");
-    const ids = new Set([...notices.values()].flatMap(({ designerId }) =>
-      designerId && participantIds.includes(designerId) ? [designerId] : []));
-    const designers = users.filter(user => user.role === 2 && participantIds.includes(user.id));
-    const designerId = ids.size === 1 ? [...ids][0] : !ids.size && designers.length === 1 ? designers[0].id : undefined;
+    const participants = reservationParticipants(notices, participantIds, users);
+    if (!participants) {
+      setError("예약 참여자를 확인할 수 없습니다.");
+      setBusy(false);
+      return;
+    }
     try {
       const response = await fetch("/api/reservation-cancellations", {
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-        body: JSON.stringify({ name: form.get("name"), password: form.get("password"), keys: [...reservations.keys()], designerId })
+        body: JSON.stringify({ name: form.get("name"), password: form.get("password"), keys: [...reservations.keys()],
+          designerId: participants.designerId, customerId: participants.customerId })
       });
       if (response.status === 401 || response.status === 403) {
         setError("관리자 계정과 비밀번호를 확인해 주세요.");
       } else if (!response.ok) {
         setError("취소 기록을 불러오지 못했습니다. 다시 시도해 주세요.");
       } else {
-        setReviewIncomplete(response.headers.get("X-Review-History") === "incomplete");
-        setRows(await response.json());
+        const result = await response.json();
+        setUnavailable(result.unavailable);
+        setRows(result.rows);
       }
     } catch {
       setError("취소 기록을 불러오지 못했습니다. 다시 시도해 주세요.");
@@ -72,19 +73,20 @@ export default function CancellationHistory({ notices, participantIds, users }: 
           {error && <p role="alert" className="w-full text-red-700">{error}</p>}
         </form>
       )}
-      {rows && reviewIncomplete && <p role="alert" className="mt-2">일부 리뷰특가의 서버 기록을 확인하지 못했습니다.</p>}
-      {rows?.length === 0 && !reviewIncomplete && !missing.length && <p className="mt-2">이 방의 예약에 저장된 취소 기록이 없습니다.</p>}
+      {rows && unavailable.length > 0 && <p role="alert" className="mt-2">일부 예약의 서버 기록을 확인하지 못했습니다.</p>}
+      {rows?.length === 0 && !missing.length && <p className="mt-2">이 방의 예약에 저장된 취소 기록이 없습니다.</p>}
       {missing.map(([key]) => (
-        <p key={key} className="mt-2">{key.replace("general:", "일반 예약 #").replace("review:", "리뷰특가 #")} · {reviewIncomplete && key.startsWith("review:") ? "서버 기록 확인 불가" : "취소자 기록 없음"}</p>
+        <p key={key} className="mt-2">{key.replace("general:", "일반 예약 #").replace("review:", "리뷰특가 #")} · {unavailable.includes(key) ? "서버 기록 확인 불가" : "취소자 기록 없음"}</p>
       ))}
       {rows?.map(row => {
         const details = reservations.get(row.key)?.details;
         const [source, id] = row.key.split(":");
+        const summary = [details?.menu || details?.treatment, details?.time].filter(Boolean).join(" ");
         return (
           <div key={row.key} className="mt-2 break-words border-t pt-2">
-            <p>{source === "review" ? "리뷰특가" : "일반 예약"} #{id} · {details?.menu ?? details?.treatment} {details?.time}</p>
-            <p>취소자　{cancellationLabel(row, participantIds, users) ?? "참여자 불일치로 확인 불가"}</p>
-            <p>취소 기록 시각　{new Date(row.recordedAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}</p>
+            <p>{source === "review" ? "리뷰특가" : "일반 예약"} #{id}{summary && " · " + summary}</p>
+            <p>{row.role && row.role !== "AUTO" && "취소자　"}{cancellationLabel(row, participantIds, users) ?? "참여자 불일치로 확인 불가"}{row.chatClosed && " (채팅 종료에 따른 취소)"}</p>
+            {row.canceledAt != null && <p>취소 시각　{new Date(row.canceledAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}</p>}
           </div>
         );
       })}

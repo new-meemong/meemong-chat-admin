@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reviewRoomHistoryItem } from "./review-room-history.ts";
-import { cancellationLabel, loadCancellations } from "./cancellation-history.ts";
+import { cancellationLabel, loadCancellations, reservationNotices, reservationParticipants } from "./cancellation-history.ts";
 import { chatNotices } from "./chat-notices.ts";
 
 const id = "v2_reviewSpecial_REVIEW_SPECIAL_9_12_57_1";
@@ -28,121 +28,119 @@ test("같은 번호의 일반·특가 예약은 분리하고 발신자는 취소
     ]
   }));
   const notices = chatNotices(messages, "review-special", { viewerId: 12 });
-  assert.deepEqual([...notices.values()].map(n => n.reservationKey), ["general:9", "general:9", "review:9", undefined]);
+  assert.deepEqual([...notices.values()].map(n => n.reservationKey), ["general:9", "general:9", "review:9", "general:9"]);
   assert.equal(notices.get("RESERVATION_CANCELLED")?.canceled, true);
-  const record = { actorId: 12, automatic: false, recordedAt: 123, key: "general:9" };
-  assert.equal(cancellationLabel(record, [12, 57], []), "#12");
+  const record = { actorId: 12, role: "CUSTOMER" as const, key: "general:9" };
+  assert.equal(cancellationLabel(record, [12, 57], []), "고객 #12");
   assert.equal(cancellationLabel(record, [57, 90], []), null);
-  assert.equal(cancellationLabel({ ...record, automatic: true }, [12, 57], []), "앱 자동 취소");
+  assert.equal(cancellationLabel({ ...record, role: "AUTO", actorId: null }, [12, 57], []), "자동 취소");
 });
 
-test("관리자 로그인 후에만 기록을 조회하고 토큰 및 추가 요청 필드를 전달하지 않는다", async () => {
-  const input = { name: "fixture", password: "fixture", keys: ["review:9"], actorId: 90 };
-  let calls = 0;
-  const request: typeof fetch = async (url, options) => {
-    calls++;
-    assert.equal(options?.method, "POST");
-    assert.equal(options?.redirect, "error");
-    if (url === "https://api.meemong.com/api/v1/auth/admins/login") {
-      assert.deepEqual(JSON.parse(String(options.body)), { name: "fixture", password: "fixture" });
-      return Response.json({ data: { token: "JWT test-admin" } });
-    }
-    assert.equal(url, "https://asia-northeast3-new-meemong.cloudfunctions.net/readReservationCancellations");
-    assert.equal(new Headers(options.headers).get("Authorization"), "JWT test-admin");
-    assert.deepEqual(JSON.parse(String(options.body)), ["review:9"]);
-    return Response.json([{ key: "review:9", actorId: 12, recordedAt: 123, automatic: false, extra: true }]);
-  };
-  assert.equal((await loadCancellations({ ...input, keys: ["invalid"] }, request)).status, 400);
-  assert.equal(calls, 0);
-  assert.equal((await loadCancellations(input, async () => new Response(null, { status: 400 }))).status, 401);
-  assert.deepEqual(await loadCancellations(input, request), {
-    status: 200, rows: [{ key: "review:9", actorId: 12, recordedAt: 123, automatic: false }]
-  });
-  assert.equal(calls, 2);
-});
+const input = { name: "fixture", password: "fixture", designerId: 57, customerId: 12,
+  keys: ["general:9", "review:9"], actorId: 90 };
+const admin = "https://api.meemong.com/api/v1/";
+const general = admin + "admins/reservations?designerUserId=57&status=" + encodeURIComponent("취소");
+const review = admin + "admins/time-sale-menu-reservation-requests?designerUserId=57&status=CANCELED";
+const row = { id: 9, designerUserId: 57, customerUserId: 12, status: "취소",
+  canceledByUserRole: "DESIGNER", canceledByUserId: 57 };
+const special = { ...row, status: "CANCELED", canceledByUserRole: "CUSTOMER", canceledByUserId: 12,
+  canceledAt: "2026-12-29T00:00:00Z", isDirectCancellation: true };
 
-test("101개 예약은 한 번 로그인하고 두 묶음으로 조회하며 뒤 묶음 실패 시 일부만 노출하지 않는다", async () => {
-  const keys = Array.from({ length: 101 }, (_, i) => "general:" + (i + 1));
-  for (const fail of [false, true]) {
-    let calls = 0;
-    const result = await loadCancellations({ name: "fixture", password: "fixture", keys }, async (url, opts) => {
-      assert.equal(opts?.method, "POST");
-      const body = JSON.parse(String(opts.body));
-      if (++calls === 1) {
-        assert.equal(url, "https://api.meemong.com/api/v1/auth/admins/login");
-        assert.deepEqual(body, { name: "fixture", password: "fixture" });
-        return Response.json({ data: { token: "JWT test-admin" } });
-      }
-      assert.equal(url, "https://asia-northeast3-new-meemong.cloudfunctions.net/readReservationCancellations");
-      assert.equal(new Headers(opts.headers).get("Authorization"), "JWT test-admin");
-      assert.deepEqual(body, calls === 2 ? keys.slice(0, 100) : keys.slice(100));
-      if (fail && calls === 3) return new Response(null, { status: 503 });
-      return Response.json([{ key: body[0], actorId: 12, recordedAt: 123, automatic: false }]);
-    });
-    assert.equal(calls, 3);
-    assert.equal(result.status, fail ? 503 : 200);
-    assert.deepEqual(result.rows?.map(row => row.key), fail ? undefined : ["general:1", "general:101"]);
-  }
-});
-
-test("관리자 조회는 Firebase 누락 시 정확히 일치하는 리뷰특가 직접 취소만 복구한다", async () => {
-  const keys = ["review:9", "review:8", "review:7", "review:3", "general:9"];
-  const result = await loadCancellations({ name: "fixture", password: "fixture", designerId: 57, keys }, async (url, opts) => {
-    if (url === "https://api.meemong.com/api/v1/auth/admins/login") {
-      assert.equal(opts?.method, "POST");
-      assert.deepEqual(JSON.parse(String(opts?.body)), { name: "fixture", password: "fixture" });
-      return Response.json({ data: { token: "JWT test-admin" } });
-    }
-    assert.equal(new Headers(opts?.headers).get("Authorization"), "JWT test-admin");
+function server(pages: Map<string, Response | Error>, calls: string[]): typeof fetch {
+  return async (url, opts) => {
+    calls.push(String(url));
     assert.equal(opts?.redirect, "error");
-    if (opts?.method === "POST") {
-      assert.equal(url, "https://asia-northeast3-new-meemong.cloudfunctions.net/readReservationCancellations");
-      assert.deepEqual(JSON.parse(String(opts.body)), keys);
-      return Response.json([]);
+    assert.equal(opts?.cache, "no-store");
+    if (url === admin + "auth/admins/login") {
+      assert.equal(opts.method, "POST");
+      assert.deepEqual(JSON.parse(String(opts.body)), { name: "fixture", password: "fixture" });
+      return Response.json({ data: { token: "JWT test-admin" } });
     }
-    assert.equal(opts?.method, "GET");
-    assert.equal(opts?.body, undefined);
-    const base = "https://api.meemong.com/api/v1/admins/time-sale-menu-reservation-requests?designerUserId=57&status=CANCELED&cursor=";
-    const row = { id: 9, status: "CANCELED", isDirectCancellation: true, designerUserId: 57,
-      customerUserId: 12, canceledByUserId: 12, canceledAt: "2026-12-29T00:00:00Z" };
-    if (url === base + "10&size=50") return Response.json({ dataList: [
-      row, { ...row, id: 8, isDirectCancellation: false }, { ...row, id: 7, canceledByUserId: 13 },
-      { ...row, id: 6 }
-    ], nextCursor: 6 });
-    assert.equal(url, base + "4&size=50");
-    return Response.json({ dataList: [{ ...row, id: 3, canceledByUserId: 57 }], nextCursor: null });
-  });
-  assert.equal(result.status, 200);
-  assert.deepEqual(result.rows?.map(row => [row.key, row.actorId]), [["review:9", 12], ["review:3", 57]]);
+    assert.equal(opts.method, "GET");
+    assert.equal(opts.body, undefined);
+    assert.equal(new Headers(opts.headers).get("Authorization"), "JWT test-admin");
+    const response = pages.get(String(url));
+    if (!response || response instanceof Error) throw new Error("unavailable");
+    return response;
+  };
+}
+
+test("인증 실패·참여자 누락·잘못된 키는 조회하지 않는다", async () => {
+  const calls: string[] = [];
+  for (const change of [{ keys: ["invalid"] }, { designerId: undefined }, { customerId: 57 }]) {
+    assert.equal((await loadCancellations({ ...input, ...change }, server(new Map(), calls))).status, 400);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await loadCancellations(input, async () => new Response(null, { status: 400 }))).status, 401);
 });
 
-test("보완 조회 실패와 디자이너 미확인은 기존 확정 기록을 유지하고 부분 조회로 구분한다", async () => {
-  const rows = ["general:9", "review:8"].map(key => ({ key, actorId: 12, automatic: false, recordedAt: 123 }));
-  for (const failure of ["missing", "403", "503", "timeout"]) {
-    let attempts = 0;
-    const result = await loadCancellations({
-      name: "fixture", password: "fixture", designerId: failure === "missing" ? undefined : 57,
-      keys: ["general:9", "review:8", "review:7"]
-    }, async (url, opts) => {
-      if (url === "https://api.meemong.com/api/v1/auth/admins/login") {
-        assert.equal(opts?.method, "POST");
-        assert.deepEqual(JSON.parse(String(opts.body)), { name: "fixture", password: "fixture" });
-        return Response.json({ data: { token: "JWT test-admin" } });
-      }
-      assert.equal(new Headers(opts?.headers).get("Authorization"), "JWT test-admin");
-      if (opts?.method === "POST") {
-        assert.equal(url, "https://asia-northeast3-new-meemong.cloudfunctions.net/readReservationCancellations");
-        assert.deepEqual(JSON.parse(String(opts.body)), ["general:9", "review:8", "review:7"]);
-        return Response.json(rows);
-      }
-      if (opts?.method !== "GET" || opts.body !== undefined ||
-          url !== "https://api.meemong.com/api/v1/admins/time-sale-menu-reservation-requests?designerUserId=57&status=CANCELED&cursor=8&size=50")
-        throw new Error("unexpected request");
-      attempts++;
-      if (failure === "timeout") throw new Error("timeout");
-      return new Response(null, { status: Number(failure) });
-    });
-    assert.equal(attempts, failure === "missing" ? 0 : 1);
-    assert.deepEqual(result, { status: 200, rows, reviewIncomplete: true });
+test("서버의 유형별 취소 ID·역할만 표시하고 일반 예약 시각은 추정하지 않는다", async () => {
+  const calls: string[] = [];
+  const pages = new Map([
+    [general + "&cursor=10&size=50", Response.json({ dataList: [row,
+      { ...row, id: 8, canceledByUserId: null, canceledByUserRole: "AUTO" },
+      { ...row, id: 7, canceledByUserId: null, canceledByUserRole: null },
+      { ...row, id: 6, customerUserId: 71 }, { ...row, id: 5, status: "예약중" },
+      { ...row, id: 4, canceledByUserId: 12 }], nextCursor: null })],
+    [review + "&cursor=10&size=50", Response.json({ dataList: [special], nextCursor: 9 })],
+    [review + "&cursor=4&size=50", Response.json({ dataList: [
+      { ...special, id: 3, isDirectCancellation: false, cancelReason: "CHAT_CLOSED" }], nextCursor: null })]
+  ]);
+  const result = await loadCancellations({ ...input, keys: [...input.keys, "review:3",
+    "general:8", "general:7", "general:6", "general:5", "general:4"] }, server(pages, calls));
+  assert.deepEqual(calls, [admin + "auth/admins/login", ...pages.keys()]);
+  assert.deepEqual(result.unavailable, []);
+  assert.deepEqual(result.rows?.map(r => [r.key, cancellationLabel(r, [12, 57], [])]), [
+    ["general:9", "디자이너 #57"], ["general:8", "자동 취소"], ["general:7", "취소자 미상"],
+    ["general:4", "취소자 미상"], ["review:9", "고객 #12"], ["review:3", "고객 #12"]
+  ]);
+  assert.equal(result.rows?.[0].canceledAt, undefined);
+  assert.equal(result.rows?.[4].canceledAt, Date.parse(special.canceledAt));
+  assert.equal(result.rows?.[5].chatClosed, true);
+});
+
+test("101건을 한 번 로그인해 페이지별 조회하고 403·503·시간 초과는 해당 키만 미확인 처리한다", async () => {
+  for (const fail of [null, 403, 503, "timeout"]) {
+    const calls: string[] = [];
+    const keys = Array.from({ length: 101 }, (_, i) => "general:" + (101 - i));
+    const pages = new Map<string, Response | Error>();
+    for (const cursor of [102, 52, 2]) {
+      const dataList = Array.from({ length: Math.min(50, cursor - 1) }, (_, i) => ({ ...row, id: cursor - 1 - i }));
+      pages.set(general + "&cursor=" + cursor + "&size=50", Response.json({ dataList, nextCursor: cursor > 2 ? cursor - 50 : null }));
+    }
+    pages.set(review + "&cursor=10&size=50", fail === "timeout" ? new Error("timeout") :
+      fail ? new Response(null, { status: fail }) : Response.json({ dataList: [special], nextCursor: null }));
+    const result = await loadCancellations({ ...input, keys: [...keys, "review:9"] }, server(pages, calls));
+    assert.equal(calls.length, 5);
+    assert.deepEqual(result.rows?.map(r => r.key), fail ? keys : [...keys, "review:9"]);
+    assert.deepEqual(result.unavailable, fail ? ["review:9"] : []);
   }
+});
+
+test("자동 취소와 구형 안내 뒤에도 시술과 예약 일시 및 취소 여부를 유지한다", () => {
+  const notices = chatNotices(["RESERVATION_CREATED", "TRUST_REVIEW_RESERVATION_CANCELED"].map((value, i) => ({
+    id: value, senderId: 57, message: "", messageType: "reservation", metaPathList: [
+      { key: "MESSAGE_TYPE", value }, { key: "RESERVATION_SOURCE", value: "RESERVATION" },
+      { key: "RESERVATION_ID", value: "9" },
+      ...i ? [] : [{ key: "TREATMENT_TYPE", value: "헤어" }, { key: "START_AT", value: "2026-12-30T03:00:00Z" }]
+    ]
+  })), "model-matching", { viewerId: 12 });
+  const entry = reservationNotices(notices).get("general:9");
+  assert.equal(entry?.details?.treatment, "헤어");
+  assert.match(entry?.details?.time ?? "", /12\.30/);
+  assert.equal(entry?.canceled, true);
+  const legacy = chatNotices(["RESERVATION_CANCELED", "RESERVATION_STARTED"].map(value => ({
+    id: value, senderId: 57, message: "", messageType: "reservation", metaPathList: [
+      { key: "MESSAGE_TYPE", value }, { key: "TIME_SALE_MENU_RESERVATION_REQUEST_ID", value: "9" }
+    ]
+  })), "review-special", { viewerId: 12 });
+  assert.equal(reservationNotices(legacy).get("review:9")?.canceled, true);
+});
+
+test("원래 두 참여자 중 고객만 조회되어도 서버와 대조할 두 ID를 찾고 모호하면 중단한다", () => {
+  const customer = { id: 12, role: 1 };
+  assert.deepEqual(reservationParticipants(new Map(), [57, 12], [customer]), { designerId: 57, customerId: 12 });
+  assert.equal(reservationParticipants(new Map(), [57, 12], [customer, { id: 57, role: 1 }]), null);
+  assert.equal(reservationParticipants(new Map(), [12], [customer]), null);
+  assert.equal(reservationParticipants(new Map(), [57, 12], []), null);
 });

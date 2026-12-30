@@ -106,13 +106,18 @@ export function chatNotices(
       continue;
     }
     if (type === "TRUST_REVIEW_RESERVATION_CANCELED") {
-      const day = schedule(start, false)?.short;
-      notices.set(msg.id, { title: day ? day + " 예약이 확정되지 않아 자동 취소되었습니다" : msg.message });
+      const when = schedule(start, false);
+      const id = get("RESERVATION_ID");
+      const reservationKey = id && /^[1-9]\d*$/.test(id) && get("RESERVATION_SOURCE") === "RESERVATION"
+        ? "general:" + id : undefined;
+      notices.set(msg.id, { reservationKey, canceled: true, details: { time: when?.text }, title: when ? when.short + " 예약이 확정되지 않아 자동 취소되었습니다" : msg.message });
       continue;
     }
     // 앱에서 제외한 구형 이벤트도 관리자 메시지 바로가기에서는 원문을 열 수 있어야 한다.
     if (review && type && ["RESERVATION_STARTED", "RESERVATION_CANCELED", "REVIEW_SPECIAL_RESERVATION_NOTICE"].includes(type)) {
-      notices.set(msg.id, { title: msg.message, archived: true });
+      const id = get("TIME_SALE_MENU_RESERVATION_REQUEST_ID") ?? get("REVIEW_SPECIAL_RESERVATION_REQUEST_ID");
+      const reservationKey = id && /^[1-9]\d*$/.test(id) ? "review:" + id : undefined;
+      notices.set(msg.id, { title: msg.message, archived: true, reservationKey, canceled: type === "RESERVATION_CANCELED" });
       continue;
     }
     if (!type || !["reservation", "review-special-reservation"].includes(msg.messageType)) continue;
