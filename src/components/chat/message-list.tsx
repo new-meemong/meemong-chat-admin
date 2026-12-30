@@ -1,3 +1,4 @@
+import CancellationHistory from "./cancellation-history";
 import { chatNotices, noShow, reservationGuide, type ChatNotice } from "@/apis/firestore/chat-notices";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import React, { useEffect, useRef, useState } from "react";
@@ -102,6 +103,7 @@ export default function MessageList({
         <span className="text-base font-semibold">채팅방</span>
       </div>
       {readStatusNotice}
+      <CancellationHistory key={channelType + channelId} notices={notices} users={users} participantIds={participantIds} />
       {messageId && !found && <p role="status">해당 메시지를 찾을 수 없습니다.</p>}
       <ul className="flex flex-col space-y-2 mt-4 ">
         {introduction}

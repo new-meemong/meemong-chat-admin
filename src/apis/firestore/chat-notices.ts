@@ -16,6 +16,9 @@ export type ChatNotice = {
   special?: boolean;
   participant?: boolean;
   archived?: boolean;
+  reservationKey?: string;
+  designerId?: number;
+  canceled?: boolean;
   treatmentHistory?: boolean;
 };
 
@@ -137,6 +140,7 @@ export function chatNotices(
     if (details.priceType === "페이 모델 (모델료 지급)" && (role === 1 || role === 2)) {
       details.priceType = role === 1 ? "모델료 받기" : "모델료 지급";
     }
+    const designerId = special ? Number(get("DESIGNER_USER_ID")) || undefined : undefined;
     const canceled = type === specialCanceled || type === "RESERVATION_CANCELLED";
     const confirmed = type === specialAccepted || type === "RESERVATION_ACCEPTED";
     // 일부 확정·취소 이벤트에는 ID만 있다. 이후 수정 내역을 과거에 소급하지 않는다.
@@ -156,7 +160,10 @@ export function chatNotices(
         prior.description = "예약이 취소되었습니다. 다시 예약이 필요한 경우 리뷰특가 상세에서 예약을 진행해 주세요.";
         prior.confirmed = false;
       }
-      notices.set(msg.id, { title: (when ? when.short + " " : "") + "예약이 취소되었습니다", details, special });
+      notices.set(msg.id, {
+        title: (when ? when.short + " " : "") + "예약이 취소되었습니다",
+        details, special, designerId, canceled: true, reservationKey: key
+      });
     } else if (special) {
       const reviewType = get("CUSTOMER_ANSWER_TYPE") === "바로 예약" ? "포토리뷰" : "네이버 포토리뷰";
       const customer = viewerId > 0 && Number(get("CUSTOMER_USER_ID")) === viewerId;
@@ -167,7 +174,7 @@ export function chatNotices(
         description: designer
           ? "시술 후 네이버 포토리뷰만 요청해 주세요.\n얼굴 촬영은 고객이 동의할 때만 가능해요"
           : "본 상품은 " + reviewType + " 작성을 조건으로 제공되는 특가입니다. 미작성 시 서비스 이용이 제한될 수 있으니 꼭 완료해 주세요!",
-        details, special, confirmed
+        details, special, designerId, confirmed, reservationKey: key
       };
       notices.set(msg.id, card);
       if (key) accepted.set(key, card);
@@ -187,7 +194,7 @@ export function chatNotices(
         else if (channel === "model-matching") title = "예약을 요청했습니다. 상대방의 확정을 기다리고 있어요.";
         else title = "예약을 요청했습니다! " + name + "님의 확인을 기다리고있어요.";
       }
-      notices.set(msg.id, { title, description, details, confirmed, participant: !confirmed });
+      notices.set(msg.id, { title, description, details, confirmed, reservationKey: key, participant: !confirmed });
     }
   }
   return notices;
